@@ -120,6 +120,7 @@ func main() {
 		var body struct {
 			Path          string `json:"path"`
 			ExcludeSystem *bool  `json:"exclude_system"`
+			ExcludeHidden *bool  `json:"exclude_hidden"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
@@ -137,7 +138,11 @@ func main() {
 		if body.ExcludeSystem != nil {
 			excludeSys = *body.ExcludeSystem
 		}
-		if err := scanner.Start(body.Path, excludeSys); err != nil {
+		excludeHid := true
+		if body.ExcludeHidden != nil {
+			excludeHid = *body.ExcludeHidden
+		}
+		if err := scanner.Start(body.Path, excludeSys, excludeHid); err != nil {
 			code := http.StatusBadRequest
 			if err == os.ErrExist {
 				code = http.StatusConflict
@@ -168,6 +173,7 @@ func main() {
 		}
 		targetPath := r.URL.Query().Get("path")
 		category := r.URL.Query().Get("category")
+		excludeHidden := r.URL.Query().Get("exclude_hidden") == "true"
 		maxDepth := 3
 		if raw := r.URL.Query().Get("max_depth"); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 5 {
@@ -176,9 +182,18 @@ func main() {
 		}
 
 		sub, crumbs := findSubtree(snap.Tree, targetPath)
-		viewTree := buildViewTree(sub, category, maxDepth, 0)
-		topFiles := collectTopFiles(sub, category, 80)
+		viewTree := buildViewTree(sub, category, excludeHidden, maxDepth, 0)
+		topFiles := collectTopFiles(sub, category, excludeHidden, 80)
 		totDisk, usedDisk, freeDisk := statDiskUsage(snap.RootPath)
+
+		catStats := sub.CatStats
+		totalSize := sub.Size
+		totalFiles := sub.FilesCount
+		if excludeHidden && viewTree != nil {
+			catStats = viewTree.CatStats
+			totalSize = viewTree.Size
+			totalFiles = viewTree.FilesCount
+		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"has_snapshot": true,
@@ -186,9 +201,9 @@ func main() {
 			"scanned_at":   snap.ScannedAt,
 			"breadcrumbs":  crumbs,
 			"tree":         viewTree,
-			"cat_stats":    sub.CatStats,
-			"total_size":   sub.Size,
-			"total_files":  sub.FilesCount,
+			"cat_stats":    catStats,
+			"total_size":   totalSize,
+			"total_files":  totalFiles,
 			"top_files":    topFiles,
 			"disk": map[string]uint64{
 				"total_bytes": totDisk,
@@ -207,6 +222,7 @@ func main() {
 		targetPath := r.URL.Query().Get("path")
 		q := r.URL.Query().Get("q")
 		cat := r.URL.Query().Get("category")
+		excludeHidden := r.URL.Query().Get("exclude_hidden") == "true"
 		var minBytes int64
 		if rawMb := r.URL.Query().Get("min_mb"); rawMb != "" {
 			if mb, err := strconv.ParseFloat(rawMb, 64); err == nil && mb > 0 {
@@ -214,7 +230,7 @@ func main() {
 			}
 		}
 		sub, _ := findSubtree(snap.Tree, targetPath)
-		results := searchFiles(sub, q, cat, minBytes, 150)
+		results := searchFiles(sub, q, cat, excludeHidden, minBytes, 150)
 		writeJSON(w, http.StatusOK, map[string]any{"results": results})
 	})
 

@@ -51,6 +51,7 @@
           <button type="button" id="btn-root" class="btn secondary" aria-disabled="true" data-i18n="btn_root" title="Volver a la raíz">Raíz</button>
           <button type="button" id="btn-cushion" class="btn toggle" aria-pressed="true" data-i18n="btn_cushion" title="Alternar sombreado 3D estilo GrandPerspective">3D Acolchado</button>
           <button type="button" id="btn-labels" class="btn toggle" aria-pressed="true" data-i18n="btn_labels" title="Mostrar nombres de carpetas y archivos grandes">Etiquetas</button>
+          <button type="button" id="btn-hide-hidden" class="btn toggle" aria-pressed="true" data-i18n="btn_hide_hidden" title="Omitir carpetas y archivos ocultos (.swap, .antivirus, .qulog, @Recycle)">Sin ocultas</button>
         </div>
 
         <span class="tool-sep" role="separator" aria-orientation="vertical"></span>
@@ -68,12 +69,18 @@
 
     <!-- Live Scan Progress Banner -->
     <div id="scan-banner" class="scan-banner" hidden>
-      <div class="scan-banner-row">
-        <span class="spinner" aria-hidden="true"></span>
-        <strong id="scan-banner-title" data-i18n="scanning_title">Escaneando disco…</strong>
-        <span id="scan-banner-stats" class="mono"></span>
+      <div class="scan-banner-top">
+        <div class="scan-banner-row">
+          <span class="spinner" aria-hidden="true"></span>
+          <strong id="scan-banner-title" data-i18n="scanning_title">Escaneando disco…</strong>
+          <span id="scan-banner-pct" class="scan-pct-pill mono">0%</span>
+          <span id="scan-banner-stats" class="mono"></span>
+        </div>
+        <div id="scan-banner-path" class="scan-banner-path mono"></div>
       </div>
-      <div id="scan-banner-path" class="scan-banner-path mono"></div>
+      <div class="scan-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scan-progressbar">
+        <div id="scan-progress-fill" class="scan-progress-fill"></div>
+      </div>
     </div>
 
     <!-- Breadcrumb Bar (Modern Web Guidance accessible breadcrumbs) -->
@@ -194,6 +201,10 @@
         <label class="check-row">
           <input type="checkbox" id="opt-exclude-system" checked>
           <span data-i18n="cfg_exclude_sys">Omitir carpetas internas del sistema QNAP / OS (<code>@Recycle</code>, <code>.@__thumb</code>, <code>.qpkg</code>, <code>.Trash</code>)</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="opt-exclude-hidden" checked>
+          <span data-i18n="cfg_exclude_hidden">Omitir todas las carpetas y archivos ocultos que empiezan por <code>.</code> o <code>@</code> (<code>.swap</code>, <code>.antivirus</code>, <code>.qulog</code>)</span>
         </label>
         <label class="range-row">
           <span data-i18n="cfg_depth">Profundidad visible en el Treemap</span>

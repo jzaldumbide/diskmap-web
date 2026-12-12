@@ -29,10 +29,14 @@ func TestScannerEndToEnd(t *testing.T) {
 	tmp := t.TempDir()
 	vidDir := filepath.Join(tmp, "Videos")
 	docDir := filepath.Join(tmp, "Docs")
+	hidDir := filepath.Join(tmp, ".swap")
 	if err := os.MkdirAll(vidDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(hidDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(vidDir, "clip.mp4"), make([]byte, 4096), 0o644); err != nil {
@@ -41,10 +45,13 @@ func TestScannerEndToEnd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(docDir, "notes.pdf"), make([]byte, 1024), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(hidDir, "qnap_swap"), make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cacheDir := t.TempDir()
 	sc := NewScanner(cacheDir)
-	if err := sc.Start(tmp, true); err != nil {
+	if err := sc.Start(tmp, true, true); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 
@@ -71,7 +78,7 @@ func TestScannerEndToEnd(t *testing.T) {
 		t.Fatalf("documents size = %d, want 1024", snap.Tree.CatStats["documents"].Size)
 	}
 
-	top := collectTopFiles(snap.Tree, "all", 10)
+	top := collectTopFiles(snap.Tree, "all", true, 10)
 	if len(top) != 2 || top[0].Name != "clip.mp4" {
 		t.Fatalf("unexpected top files: %+v", top)
 	}

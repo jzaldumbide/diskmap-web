@@ -11,6 +11,7 @@
       btn_root: "Raíz",
       btn_cushion: "3D Acolchado",
       btn_labels: "Etiquetas",
+      btn_hide_hidden: "Sin ocultas",
       btn_settings: "Ajustes",
       scanning_title: "Escaneando disco…",
       empty_title: "Visualiza tu disco por categorías",
@@ -29,6 +30,7 @@
       settings_title: "Ajustes de DiskMap Web",
       cfg_scan_title: "Opciones de Escaneo",
       cfg_exclude_sys: "Omitir carpetas internas del sistema QNAP / OS (@Recycle, .@__thumb, .qpkg, .Trash)",
+      cfg_exclude_hidden: "Omitir todas las carpetas y archivos ocultos que empiezan por . o @ (.swap, .antivirus, .qulog)",
       cfg_depth: "Profundidad visible en el Treemap",
       cfg_theme_title: "Apariencia",
       theme_system: "Sistema ({mode})",
@@ -52,6 +54,7 @@
       btn_root: "Root",
       btn_cushion: "3D Cushion",
       btn_labels: "Labels",
+      btn_hide_hidden: "Hide hidden",
       btn_settings: "Settings",
       scanning_title: "Scanning disk…",
       empty_title: "Visualize your disk by categories",
@@ -70,6 +73,7 @@
       settings_title: "DiskMap Web Settings",
       cfg_scan_title: "Scan Options",
       cfg_exclude_sys: "Skip internal QNAP / OS system folders (@Recycle, .@__thumb, .qpkg, .Trash)",
+      cfg_exclude_hidden: "Skip all hidden folders & files starting with . or @ (.swap, .antivirus, .qulog)",
       cfg_depth: "Treemap nesting depth",
       cfg_theme_title: "Appearance",
       theme_system: "System ({mode})",
@@ -152,6 +156,7 @@
     cushion3D: true,
     showLabels: true,
     excludeSystem: true,
+    excludeHidden: true,
     maxDepth: 3,
     treeData: null,
     breadcrumbs: [],
@@ -172,10 +177,14 @@
   const btnRoot = document.getElementById("btn-root");
   const btnCushion = document.getElementById("btn-cushion");
   const btnLabels = document.getElementById("btn-labels");
+  const btnHideHidden = document.getElementById("btn-hide-hidden");
   const liveStatus = document.getElementById("live-status");
   const scanBanner = document.getElementById("scan-banner");
+  const scanBannerPct = document.getElementById("scan-banner-pct");
   const scanBannerStats = document.getElementById("scan-banner-stats");
   const scanBannerPath = document.getElementById("scan-banner-path");
+  const scanProgressBar = document.getElementById("scan-progressbar");
+  const scanProgressFill = document.getElementById("scan-progress-fill");
   const breadcrumbList = document.getElementById("breadcrumb-list");
   const folderSummary = document.getElementById("folder-summary");
   const activeFilterChip = document.getElementById("active-filter-chip");
@@ -207,6 +216,7 @@
   const btnBrowseGo = document.getElementById("btn-browse-go");
   const btnBrowseSelect = document.getElementById("btn-browse-select");
   const optExcludeSystem = document.getElementById("opt-exclude-system");
+  const optExcludeHidden = document.getElementById("opt-exclude-hidden");
   const optDepth = document.getElementById("opt-depth");
   const themeSystemLbl = document.getElementById("theme-system-lbl");
 
@@ -835,6 +845,7 @@
     const params = new URLSearchParams();
     if (targetPath) params.set("path", targetPath);
     if (state.activeCategory !== "all") params.set("category", state.activeCategory);
+    if (state.excludeHidden) params.set("exclude_hidden", "true");
     params.set("max_depth", String(state.maxDepth));
 
     const res = await fetch(`/api/tree?${params.toString()}`);
@@ -874,6 +885,7 @@
     const params = new URLSearchParams({ q });
     if (state.currentPath) params.set("path", state.currentPath);
     if (state.activeCategory !== "all") params.set("category", state.activeCategory);
+    if (state.excludeHidden) params.set("exclude_hidden", "true");
     const res = await fetch(`/api/search?${params.toString()}`);
     if (!res.ok) return;
     const data = await res.json();
@@ -914,6 +926,20 @@
     renderTreemap(true);
   });
 
+  function setExcludeHidden(val) {
+    state.excludeHidden = Boolean(val);
+    if (btnHideHidden) btnHideHidden.setAttribute("aria-pressed", String(state.excludeHidden));
+    if (optExcludeHidden) optExcludeHidden.checked = state.excludeHidden;
+    if (state.hasSnapshot) loadTree(state.currentPath);
+  }
+
+  if (btnHideHidden) {
+    btnHideHidden.addEventListener("click", () => setExcludeHidden(!state.excludeHidden));
+  }
+  if (optExcludeHidden) {
+    optExcludeHidden.addEventListener("change", () => setExcludeHidden(optExcludeHidden.checked));
+  }
+
   btnCatAll.addEventListener("click", () => {
     state.activeCategory = "all";
     loadTree(state.currentPath);
@@ -943,7 +969,11 @@
     const res = await fetch("/api/scan/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: target, exclude_system: state.excludeSystem }),
+      body: JSON.stringify({
+        path: target,
+        exclude_system: state.excludeSystem,
+        exclude_hidden: state.excludeHidden,
+      }),
     });
     if (res.ok) {
       updateScanStatus(await res.json());
@@ -961,7 +991,13 @@
     scanBanner.hidden = !state.running;
 
     if (state.running) {
-      scanBannerStats.textContent = `${formatCount(st.files_scanned)} · ${formatBytes(st.bytes_scanned)} · ${Number(st.elapsed_sec || 0).toFixed(1)}s`;
+      const pct = Math.max(0, Math.min(99, Number(st.progress_pct || 0)));
+      const pctLabel = `${Math.round(pct)}%`;
+      if (scanBannerPct) scanBannerPct.textContent = pctLabel;
+      if (scanProgressFill) scanProgressFill.style.width = `${pct.toFixed(1)}%`;
+      if (scanProgressBar) scanProgressBar.setAttribute("aria-valuenow", String(Math.round(pct)));
+      const estPart = st.estimated_bytes > 0 ? ` / ${formatBytes(st.estimated_bytes)}` : "";
+      scanBannerStats.textContent = `${formatCount(st.files_scanned)} · ${formatBytes(st.bytes_scanned)}${estPart} · ${Number(st.elapsed_sec || 0).toFixed(1)}s`;
       scanBannerPath.textContent = st.current_path || st.root_path || "";
     }
 

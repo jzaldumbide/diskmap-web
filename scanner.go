@@ -48,28 +48,32 @@ type StorageRoot struct {
 }
 
 type ScanStatus struct {
-	Running       bool    `json:"running"`
-	RootPath      string  `json:"root_path"`
-	FilesScanned  int64   `json:"files_scanned"`
-	DirsScanned   int64   `json:"dirs_scanned"`
-	BytesScanned  int64   `json:"bytes_scanned"`
-	ErrorsCount   int64   `json:"errors_count"`
-	CurrentPath   string  `json:"current_path"`
-	StartedAt     string  `json:"started_at"`
-	CompletedAt   string  `json:"completed_at"`
-	ElapsedSec    float64 `json:"elapsed_sec"`
-	HasSnapshot   bool    `json:"has_snapshot"`
-	ExcludeSystem bool    `json:"exclude_system"`
+	Running        bool    `json:"running"`
+	RootPath       string  `json:"root_path"`
+	FilesScanned   int64   `json:"files_scanned"`
+	DirsScanned    int64   `json:"dirs_scanned"`
+	BytesScanned   int64   `json:"bytes_scanned"`
+	EstimatedBytes uint64  `json:"estimated_bytes"`
+	ProgressPct    float64 `json:"progress_pct"`
+	ErrorsCount    int64   `json:"errors_count"`
+	CurrentPath    string  `json:"current_path"`
+	StartedAt      string  `json:"started_at"`
+	CompletedAt    string  `json:"completed_at"`
+	ElapsedSec     float64 `json:"elapsed_sec"`
+	HasSnapshot    bool    `json:"has_snapshot"`
+	ExcludeSystem  bool    `json:"exclude_system"`
+	ExcludeHidden  bool    `json:"exclude_hidden"`
 }
 
 type ScanSnapshot struct {
-	RootPath      string    `json:"root_path"`
-	ScannedAt     string    `json:"scanned_at"`
-	ExcludeSystem bool      `json:"exclude_system"`
-	Tree          *Node     `json:"tree"`
-	TotalFiles    int64     `json:"total_files"`
-	TotalDirs     int64     `json:"total_dirs"`
-	TotalBytes    int64     `json:"total_bytes"`
+	RootPath      string `json:"root_path"`
+	ScannedAt     string `json:"scanned_at"`
+	ExcludeSystem bool   `json:"exclude_system"`
+	ExcludeHidden bool   `json:"exclude_hidden"`
+	Tree          *Node  `json:"tree"`
+	TotalFiles    int64  `json:"total_files"`
+	TotalDirs     int64  `json:"total_dirs"`
+	TotalBytes    int64  `json:"total_bytes"`
 }
 
 var qnapSystemDirs = map[string]bool{
@@ -90,20 +94,24 @@ var qnapSystemDirs = map[string]bool{
 }
 
 type Scanner struct {
-	mu            sync.RWMutex
-	snapshot      *ScanSnapshot
-	running       bool
-	cancel        context.CancelFunc
-	rootPath      string
-	excludeSystem bool
-	startedAt     time.Time
-	completedAt   time.Time
-	filesScanned  atomic.Int64
-	dirsScanned   atomic.Int64
-	bytesScanned  atomic.Int64
-	errorsCount   atomic.Int64
-	currentPath   atomic.Value // string
-	cacheFile     string
+	mu             sync.RWMutex
+	snapshot       *ScanSnapshot
+	running        bool
+	cancel         context.CancelFunc
+	rootPath       string
+	excludeSystem  bool
+	excludeHidden  bool
+	estimatedBytes uint64
+	topTotal       atomic.Int64
+	topDone        atomic.Int64
+	startedAt      time.Time
+	completedAt    time.Time
+	filesScanned   atomic.Int64
+	dirsScanned    atomic.Int64
+	bytesScanned   atomic.Int64
+	errorsCount    atomic.Int64
+	currentPath    atomic.Value // string
+	cacheFile      string
 
 	subMu sync.Mutex
 	subs  map[chan ScanStatus]struct{}
@@ -132,6 +140,7 @@ func (s *Scanner) loadCache() {
 	s.snapshot = &snap
 	s.rootPath = snap.RootPath
 	s.excludeSystem = snap.ExcludeSystem
+	s.excludeHidden = snap.ExcludeHidden
 	s.filesScanned.Store(snap.TotalFiles)
 	s.dirsScanned.Store(snap.TotalDirs)
 	s.bytesScanned.Store(snap.TotalBytes)
@@ -193,17 +202,53 @@ func (s *Scanner) Status() ScanStatus {
 	} else if !s.startedAt.IsZero() && !s.completedAt.IsZero() {
 		elapsed = s.completedAt.Sub(s.startedAt).Seconds()
 	}
+	scannedBytes := s.bytesScanned.Load()
+	var pct float64
+	if !s.running {
+		if s.snapshot != nil {
+			pct = 100
+		}
+	} else {
+		var bytePct float64
+		if s.estimatedBytes > 0 && scannedBytes > 0 {
+			bytePct = (float64(scannedBytes) / float64(s.estimatedBytes)) * 100
+			if bytePct > 99 {
+				bytePct = 99
+			}
+		}
+		var dirPct float64
+		if tt := s.topTotal.Load(); tt > 0 {
+			dirPct = (float64(s.topDone.Load()) / float64(tt)) * 100
+			if dirPct > 99 {
+				dirPct = 99
+			}
+		}
+		if bytePct > 0 && dirPct > 0 {
+			pct = bytePct*0.7 + dirPct*0.3
+		} else if bytePct > 0 {
+			pct = bytePct
+		} else {
+			pct = dirPct
+		}
+		if pct > 99 {
+			pct = 99
+		}
+	}
+
 	st := ScanStatus{
-		Running:       s.running,
-		RootPath:      s.rootPath,
-		FilesScanned:  s.filesScanned.Load(),
-		DirsScanned:   s.dirsScanned.Load(),
-		BytesScanned:  s.bytesScanned.Load(),
-		ErrorsCount:   s.errorsCount.Load(),
-		CurrentPath:   cur,
-		ElapsedSec:    elapsed,
-		HasSnapshot:   s.snapshot != nil,
-		ExcludeSystem: s.excludeSystem,
+		Running:        s.running,
+		RootPath:       s.rootPath,
+		FilesScanned:   s.filesScanned.Load(),
+		DirsScanned:    s.dirsScanned.Load(),
+		BytesScanned:   scannedBytes,
+		EstimatedBytes: s.estimatedBytes,
+		ProgressPct:    pct,
+		ErrorsCount:    s.errorsCount.Load(),
+		CurrentPath:    cur,
+		ElapsedSec:     elapsed,
+		HasSnapshot:    s.snapshot != nil,
+		ExcludeSystem:  s.excludeSystem,
+		ExcludeHidden:  s.excludeHidden,
 	}
 	if !s.startedAt.IsZero() {
 		st.StartedAt = s.startedAt.UTC().Format(time.RFC3339)
@@ -214,7 +259,20 @@ func (s *Scanner) Status() ScanStatus {
 	return st
 }
 
-func (s *Scanner) Start(rootPath string, excludeSystem bool) error {
+func isHiddenName(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@")
+}
+
+func isLikelyVolumeRoot(p string) bool {
+	if p == "/storage" || p == "/share" {
+		return true
+	}
+	dir := filepath.Dir(p)
+	base := filepath.Base(p)
+	return dir == "/share" && (strings.HasPrefix(base, "CACHEDEV") || strings.HasPrefix(base, "MD") || strings.HasPrefix(base, "ZFS"))
+}
+
+func (s *Scanner) Start(rootPath string, excludeSystem bool, excludeHidden bool) error {
 	cleanPath := filepath.Clean(rootPath)
 	info, err := os.Stat(cleanPath)
 	if err != nil {
@@ -222,6 +280,17 @@ func (s *Scanner) Start(rootPath string, excludeSystem bool) error {
 	}
 	if !info.IsDir() {
 		return os.ErrInvalid
+	}
+
+	var estBytes uint64
+	s.mu.RLock()
+	if s.snapshot != nil && s.snapshot.RootPath == cleanPath && s.snapshot.TotalBytes > 0 {
+		estBytes = uint64(s.snapshot.TotalBytes)
+	}
+	s.mu.RUnlock()
+	if estBytes == 0 && isLikelyVolumeRoot(cleanPath) {
+		_, used, _ := statDiskUsage(cleanPath)
+		estBytes = used
 	}
 
 	s.mu.Lock()
@@ -234,6 +303,10 @@ func (s *Scanner) Start(rootPath string, excludeSystem bool) error {
 	s.cancel = cancel
 	s.rootPath = cleanPath
 	s.excludeSystem = excludeSystem
+	s.excludeHidden = excludeHidden
+	s.estimatedBytes = estBytes
+	s.topTotal.Store(0)
+	s.topDone.Store(0)
 	s.startedAt = time.Now()
 	s.completedAt = time.Time{}
 	s.filesScanned.Store(0)
@@ -245,7 +318,7 @@ func (s *Scanner) Start(rootPath string, excludeSystem bool) error {
 
 	s.broadcast()
 
-	go s.runScan(ctx, cleanPath, excludeSystem)
+	go s.runScan(ctx, cleanPath, excludeSystem, excludeHidden)
 	return nil
 }
 
@@ -258,7 +331,7 @@ func (s *Scanner) Stop() {
 	}
 }
 
-func (s *Scanner) runScan(ctx context.Context, rootPath string, excludeSystem bool) {
+func (s *Scanner) runScan(ctx context.Context, rootPath string, excludeSystem bool, excludeHidden bool) {
 	ticker := time.NewTicker(350 * time.Millisecond)
 	doneTick := make(chan struct{})
 	go func() {
@@ -287,7 +360,7 @@ func (s *Scanner) runScan(ctx context.Context, rootPath string, excludeSystem bo
 		rootName = rootPath
 	}
 
-	rootNode := s.scanDir(ctx, rootPath, rootName, excludeSystem, sem, 0)
+	rootNode := s.scanDir(ctx, rootPath, rootName, excludeSystem, excludeHidden, sem, 0)
 	aggregateNode(rootNode)
 
 	close(doneTick)
@@ -297,6 +370,7 @@ func (s *Scanner) runScan(ctx context.Context, rootPath string, excludeSystem bo
 		RootPath:      rootPath,
 		ScannedAt:     now.UTC().Format(time.RFC3339),
 		ExcludeSystem: excludeSystem,
+		ExcludeHidden: excludeHidden,
 		Tree:          rootNode,
 		TotalFiles:    s.filesScanned.Load(),
 		TotalDirs:     s.dirsScanned.Load(),
@@ -323,6 +397,7 @@ func (s *Scanner) scanDir(
 	dirPath string,
 	name string,
 	excludeSystem bool,
+	excludeHidden bool,
 	sem chan struct{},
 	depth int,
 ) *Node {
@@ -346,6 +421,23 @@ func (s *Scanner) scanDir(
 		return node
 	}
 
+	if depth == 0 {
+		var topDirs int64
+		for _, e := range entries {
+			if e.IsDir() && e.Type()&os.ModeSymlink == 0 {
+				en := e.Name()
+				if excludeSystem && qnapSystemDirs[en] {
+					continue
+				}
+				if excludeHidden && isHiddenName(en) {
+					continue
+				}
+				topDirs++
+			}
+		}
+		s.topTotal.Store(topDirs)
+	}
+
 	var (
 		mu       sync.Mutex
 		wg       sync.WaitGroup
@@ -358,6 +450,9 @@ func (s *Scanner) scanDir(
 		}
 		enName := entry.Name()
 		if excludeSystem && qnapSystemDirs[enName] {
+			continue
+		}
+		if excludeHidden && isHiddenName(enName) {
 			continue
 		}
 		// Skip symlinks to prevent loops & double-counting mounts
@@ -375,7 +470,10 @@ func (s *Scanner) scanDir(
 					go func(p, n string) {
 						defer wg.Done()
 						defer func() { <-sem }()
-						child := s.scanDir(ctx, p, n, excludeSystem, sem, depth+1)
+						child := s.scanDir(ctx, p, n, excludeSystem, excludeHidden, sem, depth+1)
+						if depth == 0 {
+							s.topDone.Add(1)
+						}
 						mu.Lock()
 						children = append(children, child)
 						mu.Unlock()
@@ -384,7 +482,10 @@ func (s *Scanner) scanDir(
 				default:
 				}
 			}
-			child := s.scanDir(ctx, fullPath, enName, excludeSystem, sem, depth+1)
+			child := s.scanDir(ctx, fullPath, enName, excludeSystem, excludeHidden, sem, depth+1)
+			if depth == 0 {
+				s.topDone.Add(1)
+			}
 			mu.Lock()
 			children = append(children, child)
 			mu.Unlock()
@@ -502,8 +603,11 @@ func findSubtree(root *Node, targetPath string) (*Node, []map[string]string) {
 }
 
 // buildViewTree produces a pruned tree tailored for fast interactive Canvas treemap rendering.
-func buildViewTree(n *Node, category string, maxDepth int, depth int) *Node {
+func buildViewTree(n *Node, category string, excludeHidden bool, maxDepth int, depth int) *Node {
 	if n == nil {
+		return nil
+	}
+	if depth > 0 && excludeHidden && isHiddenName(n.Name) {
 		return nil
 	}
 	if !n.IsDir {
@@ -512,6 +616,81 @@ func buildViewTree(n *Node, category string, maxDepth int, depth int) *Node {
 		}
 		copyNode := *n
 		return &copyNode
+	}
+
+	// Recompute effective size/stats when excludeHidden filters out children dynamically
+	if excludeHidden {
+		out := &Node{
+			Name:     n.Name,
+			Path:     n.Path,
+			IsDir:    true,
+			CatStats: make(map[string]CatStat, len(Categories)),
+		}
+		var kept []*Node
+		var totalSize int64
+		var totalFiles int64
+		limit := 140
+		if depth >= 2 {
+			limit = 48
+		}
+		var groupedSize int64
+		var groupedCount int64
+		for _, child := range n.Children {
+			if isHiddenName(child.Name) {
+				continue
+			}
+			sub := buildViewTree(child, category, true, maxDepth, depth+1)
+			if sub == nil || sub.Size <= 0 {
+				continue
+			}
+			totalSize += sub.Size
+			totalFiles += sub.FilesCount
+			if sub.IsDir {
+				for k, v := range sub.CatStats {
+					cur := out.CatStats[k]
+					cur.Size += v.Size
+					cur.Count += v.Count
+					out.CatStats[k] = cur
+				}
+			} else {
+				cur := out.CatStats[sub.Category]
+				cur.Size += sub.Size
+				cur.Count += sub.FilesCount
+				out.CatStats[sub.Category] = cur
+			}
+			if depth < maxDepth {
+				if len(kept) < limit {
+					kept = append(kept, sub)
+				} else {
+					groupedSize += sub.Size
+					groupedCount += sub.FilesCount
+				}
+			}
+		}
+		if depth < maxDepth && groupedSize > 0 {
+			cat := "other"
+			if category != "" && category != "all" {
+				cat = category
+			}
+			kept = append(kept, &Node{
+				Name:       "… (" + itoa64(groupedCount) + " smaller items)",
+				Path:       n.Path,
+				IsDir:      false,
+				Size:       groupedSize,
+				FilesCount: groupedCount,
+				Category:   cat,
+			})
+		}
+		sort.Slice(kept, func(i, j int) bool { return kept[i].Size > kept[j].Size })
+		out.Size = totalSize
+		out.FilesCount = totalFiles
+		if depth < maxDepth {
+			out.Children = kept
+		}
+		if depth > 0 && out.Size <= 0 {
+			return nil
+		}
+		return out
 	}
 
 	var dirSize int64
@@ -541,7 +720,6 @@ func buildViewTree(n *Node, category string, maxDepth int, depth int) *Node {
 		return out
 	}
 
-	// Keep the most visually meaningful children (top 140 per directory, rest grouped)
 	limit := 140
 	if depth >= 2 {
 		limit = 48
@@ -563,7 +741,7 @@ func buildViewTree(n *Node, category string, maxDepth int, depth int) *Node {
 			continue
 		}
 		if len(kept) < limit {
-			sub := buildViewTree(child, category, maxDepth, depth+1)
+			sub := buildViewTree(child, category, false, maxDepth, depth+1)
 			if sub != nil && sub.Size > 0 {
 				kept = append(kept, sub)
 			}
@@ -625,11 +803,14 @@ func itoa64(v int64) string {
 	return string(buf[i:])
 }
 
-func collectTopFiles(n *Node, category string, limit int) []FileEntry {
+func collectTopFiles(n *Node, category string, excludeHidden bool, limit int) []FileEntry {
 	files := make([]FileEntry, 0, 256)
-	var walk func(cur *Node)
-	walk = func(cur *Node) {
+	var walk func(cur *Node, depth int)
+	walk = func(cur *Node, depth int) {
 		if cur == nil {
+			return
+		}
+		if depth > 0 && excludeHidden && isHiddenName(cur.Name) {
 			return
 		}
 		if !cur.IsDir {
@@ -648,10 +829,10 @@ func collectTopFiles(n *Node, category string, limit int) []FileEntry {
 			return
 		}
 		for _, ch := range cur.Children {
-			walk(ch)
+			walk(ch, depth+1)
 		}
 	}
-	walk(n)
+	walk(n, 0)
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Size > files[j].Size
 	})
@@ -661,12 +842,15 @@ func collectTopFiles(n *Node, category string, limit int) []FileEntry {
 	return files
 }
 
-func searchFiles(n *Node, query string, category string, minBytes int64, limit int) []FileEntry {
+func searchFiles(n *Node, query string, category string, excludeHidden bool, minBytes int64, limit int) []FileEntry {
 	q := strings.ToLower(strings.TrimSpace(query))
 	results := make([]FileEntry, 0, 64)
-	var walk func(cur *Node)
-	walk = func(cur *Node) {
+	var walk func(cur *Node, depth int)
+	walk = func(cur *Node, depth int) {
 		if cur == nil {
+			return
+		}
+		if depth > 0 && excludeHidden && isHiddenName(cur.Name) {
 			return
 		}
 		if !cur.IsDir {
@@ -691,10 +875,10 @@ func searchFiles(n *Node, query string, category string, minBytes int64, limit i
 			return
 		}
 		for _, ch := range cur.Children {
-			walk(ch)
+			walk(ch, depth+1)
 		}
 	}
-	walk(n)
+	walk(n, 0)
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].Size > results[j].Size
 	})
@@ -759,17 +943,15 @@ func detectRoots() []StorageRoot {
 	// Standard Docker mount
 	addRoot("NAS Storage (/storage)", "/storage")
 
-	// QNAP QTS standard storage pools
-	qnapCandidates := []struct{ name, path string }{
-		{"QNAP Volume 1 (CACHEDEV1_DATA)", "/share/CACHEDEV1_DATA"},
-		{"QNAP Volume 2 (CACHEDEV2_DATA)", "/share/CACHEDEV2_DATA"},
-		{"QNAP Volume 3 (CACHEDEV3_DATA)", "/share/CACHEDEV3_DATA"},
-		{"QNAP Legacy RAID (MD0_DATA)", "/share/MD0_DATA"},
-		{"QNAP Shares (/share)", "/share"},
+	// QNAP QTS dynamic storage pools (CACHEDEV*, ZFS*, MD*)
+	for _, pat := range []string{"/share/CACHEDEV*_DATA", "/share/ZFS*_DATA", "/share/MD*_DATA"} {
+		matches, _ := filepath.Glob(pat)
+		sort.Strings(matches)
+		for _, m := range matches {
+			addRoot("QNAP "+filepath.Base(m), m)
+		}
 	}
-	for _, c := range qnapCandidates {
-		addRoot(c.name, c.path)
-	}
+	addRoot("QNAP Shares (/share)", "/share")
 
 	// Fallback for local dev (macOS / Linux)
 	if len(roots) == 0 {
