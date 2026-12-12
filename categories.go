@@ -27,7 +27,7 @@ var extToCategory = map[string]string{
 	// Video
 	".mp4": "video", ".mkv": "video", ".mov": "video", ".avi": "video",
 	".m4v": "video", ".wmv": "video", ".webm": "video", ".flv": "video",
-	".mpeg": "video", ".mpg": "video", ".ts": "video", ".m2ts": "video",
+	".mpeg": "video", ".mpg": "video", ".m2ts": "video",
 	".3gp": "video", ".vob": "video", ".mts": "video",
 	// Images & Photos
 	".jpg": "images", ".jpeg": "images", ".png": "images", ".gif": "images",
