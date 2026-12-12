@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DiskMap Web — Visualizador de Disco por Categorías</title>
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem("color-scheme") ?? "light dark";
+      const savedLang = localStorage.getItem("diskmap-lang");
+      if (savedLang === "en" || savedLang === "es") document.documentElement.lang = savedLang;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar (Modern Web Guidance accessible toolbar) -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20">
+            <rect x="2" y="2" width="11" height="12" rx="2" fill="#2563eb"/>
+            <rect x="14.5" y="2" width="7.5" height="7" rx="1.8" fill="#10b981"/>
+            <rect x="14.5" y="10.5" width="7.5" height="11.5" rx="1.8" fill="#f59e0b"/>
+            <rect x="2" y="15.5" width="6" height="6.5" rx="1.5" fill="#8b5cf6"/>
+            <rect x="9.5" y="15.5" width="3.5" height="6.5" rx="1.2" fill="#ef4444"/>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">DiskMap Web</h1>
+          <span class="brand-sub" data-i18n="brand_sub">QNAP / NAS Treemap</span>
+        </div>
+      </div>
+
+      <div class="toolbar-controls" id="main-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Controles de escaneo y mapa" aria-controls="treemap-canvas">
+        <div class="tool-group" role="group" aria-label="Volumen y escaneo">
+          <select id="root-select" class="select-input" aria-label="Carpeta o volumen a escanear"></select>
+          <button type="button" id="btn-browse" class="btn secondary" data-i18n="btn_browse" title="Explorar carpeta personalizada">Explorar…</button>
+          <button type="button" id="btn-scan" class="btn primary">
+            <span id="btn-scan-label" data-i18n="btn_scan">Escanear</span>
+          </button>
+        </div>
+
+        <span class="tool-sep" role="separator" aria-orientation="vertical"></span>
+
+        <div class="tool-group" role="group" aria-label="Navegación y visualización">
+          <button type="button" id="btn-up" class="btn secondary" aria-disabled="true" data-i18n="btn_up" title="Subir un nivel">↑ Subir</button>
+          <button type="button" id="btn-root" class="btn secondary" aria-disabled="true" data-i18n="btn_root" title="Volver a la raíz">Raíz</button>
+          <button type="button" id="btn-cushion" class="btn toggle" aria-pressed="true" data-i18n="btn_cushion" title="Alternar sombreado 3D estilo GrandPerspective">3D Acolchado</button>
+          <button type="button" id="btn-labels" class="btn toggle" aria-pressed="true" data-i18n="btn_labels" title="Mostrar nombres de carpetas y archivos grandes">Etiquetas</button>
+        </div>
+
+        <span class="tool-sep" role="separator" aria-orientation="vertical"></span>
+
+        <div class="tool-group" role="group" aria-label="Preferencias">
+          <button type="button" id="btn-settings" class="btn secondary" command="show-modal" commandfor="settings-dialog" data-i18n="btn_settings">Ajustes</button>
+          <div class="lang-switch" role="group" aria-label="Idioma">
+            <button type="button" class="lang-btn" data-set-lang="es" aria-pressed="true">ES</button>
+            <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="false">EN</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <p id="live-status" role="status" class="sr-only"></p>
+
+    <!-- Live Scan Progress Banner -->
+    <div id="scan-banner" class="scan-banner" hidden>
+      <div class="scan-banner-row">
+        <span class="spinner" aria-hidden="true"></span>
+        <strong id="scan-banner-title" data-i18n="scanning_title">Escaneando disco…</strong>
+        <span id="scan-banner-stats" class="mono"></span>
+      </div>
+      <div id="scan-banner-path" class="scan-banner-path mono"></div>
+    </div>
+
+    <!-- Breadcrumb Bar (Modern Web Guidance accessible breadcrumbs) -->
+    <div class="subbar">
+      <nav class="breadcrumb" id="breadcrumb-nav" aria-label="Ruta actual">
+        <ol id="breadcrumb-list"></ol>
+      </nav>
+      <div class="subbar-meta">
+        <span id="active-filter-chip" class="filter-chip" hidden>
+          <span id="active-filter-dot" class="cat-dot"></span>
+          <span id="active-filter-text"></span>
+          <button type="button" id="btn-clear-cat" class="chip-close" aria-label="Quitar filtro">&times;</button>
+        </span>
+        <span id="folder-summary" class="mono muted"></span>
+      </div>
+    </div>
+
+    <!-- Main Split Workspace: GrandPerspective Treemap Canvas + Category/Top Files Sidebar -->
+    <main class="workspace">
+      <section class="treemap-section" aria-label="Mapa de bloques de almacenamiento">
+        <div class="canvas-stage" id="canvas-stage">
+          <canvas id="treemap-canvas" tabindex="0" aria-label="Treemap interactivo de archivos por categoría"></canvas>
+          <div id="empty-overlay" class="empty-overlay">
+            <div class="empty-card">
+              <div class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="44" height="44">
+                  <rect x="4" y="4" width="22" height="24" rx="4" fill="#2563eb"/>
+                  <rect x="29" y="4" width="15" height="14" rx="3.5" fill="#10b981"/>
+                  <rect x="29" y="21" width="15" height="23" rx="3.5" fill="#f59e0b"/>
+                  <rect x="4" y="31" width="12" height="13" rx="3" fill="#8b5cf6"/>
+                  <rect x="19" y="31" width="7" height="13" rx="2.5" fill="#ef4444"/>
+                </svg>
+              </div>
+              <h2 data-i18n="empty_title">Visualiza tu disco por categorías</h2>
+              <p data-i18n="empty_desc">Selecciona un volumen de tu NAS arriba y pulsa <strong>Escanear</strong> para generar el mapa interactivo de bloques estilo GrandPerspective.</p>
+              <button type="button" id="btn-empty-scan" class="btn primary" data-i18n="btn_scan_now">Iniciar escaneo ahora</button>
+            </div>
+          </div>
+          <div id="treemap-tooltip" class="treemap-tooltip" hidden></div>
+        </div>
+
+        <!-- Classic GrandPerspective Bottom Status Bar -->
+        <footer class="status-strip" aria-live="polite">
+          <span id="hover-cat-dot" class="cat-dot" style="background:#64748b"></span>
+          <strong id="hover-size" class="mono">—</strong>
+          <span id="hover-path" class="hover-path mono" data-i18n="hover_hint">Pasa el cursor sobre un bloque para ver ruta y tamaño · Clic en una carpeta para acercar · Clic derecho para subir</span>
+          <span id="hover-pct" class="mono muted"></span>
+        </footer>
+      </section>
+
+      <!-- Right Sidebar: Disk Space + Categories + Top Files / Search -->
+      <aside class="inspector" aria-label="Resumen por categorías y archivos más grandes">
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2 data-i18n="disk_usage_title">Uso del Volumen</h2>
+            <span id="disk-pct" class="mono muted">—</span>
+          </div>
+          <div class="disk-bar-track" aria-hidden="true">
+            <div id="disk-bar-fill" class="disk-bar-fill"></div>
+          </div>
+          <div class="disk-bar-labels mono">
+            <span id="disk-used-lbl">—</span>
+            <span id="disk-free-lbl">—</span>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2 data-i18n="categories_title">Por Categoría</h2>
+            <button type="button" id="btn-cat-all" class="link-btn" data-i18n="cat_show_all">Ver todas</button>
+          </div>
+          <div id="categories-list" class="categories-list"></div>
+        </section>
+
+        <section class="panel-card panel-files">
+          <div class="panel-head">
+            <h2 data-i18n="top_files_title">Archivos Más Pesados</h2>
+            <span id="files-count-badge" class="mono muted">0</span>
+          </div>
+          <div class="search-row">
+            <input type="search" id="file-search" class="text-input" data-i18n-placeholder="search_ph" placeholder="Buscar archivo o extensión (.mkv, .zip)…">
+          </div>
+          <div id="top-files-list" class="files-list"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Browse Folder Modal -->
+  <dialog id="browse-dialog" closedby="any" aria-labelledby="browse-dialog-title">
+    <div class="dialog-header">
+      <h2 id="browse-dialog-title" data-i18n="browse_title">Seleccionar carpeta para escanear</h2>
+      <button type="button" class="icon-close" command="close" commandfor="browse-dialog" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="browse-path-row">
+        <button type="button" id="btn-browse-up" class="btn secondary">↑</button>
+        <input type="text" id="browse-path-input" class="text-input mono" aria-label="Ruta del directorio">
+        <button type="button" id="btn-browse-go" class="btn secondary" data-i18n="btn_open">Ir</button>
+      </div>
+      <div id="browse-list" class="browse-list"></div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" command="close" commandfor="browse-dialog" class="btn secondary" data-i18n="btn_cancel">Cancelar</button>
+      <button type="button" id="btn-browse-select" class="btn primary" data-i18n="btn_scan_folder">Escanear esta carpeta</button>
+    </div>
+  </dialog>
+
+  <!-- Settings Modal (Theme 3-state + QNAP System Exclusion + Depth) -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="dialog-header">
+      <h2 id="settings-dialog-title" data-i18n="settings_title">Ajustes de DiskMap Web</h2>
+      <button type="button" class="icon-close" command="close" commandfor="settings-dialog" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <section class="cfg-block">
+        <h3 data-i18n="cfg_scan_title">Opciones de Escaneo</h3>
+        <label class="check-row">
+          <input type="checkbox" id="opt-exclude-system" checked>
+          <span data-i18n="cfg_exclude_sys">Omitir carpetas internas del sistema QNAP / OS (<code>@Recycle</code>, <code>.@__thumb</code>, <code>.qpkg</code>, <code>.Trash</code>)</span>
+        </label>
+        <label class="range-row">
+          <span data-i18n="cfg_depth">Profundidad visible en el Treemap</span>
+          <select id="opt-depth" class="select-input">
+            <option value="2">2 niveles (más rápido)</option>
+            <option value="3" selected>3 niveles (recomendado)</option>
+            <option value="4">4 niveles (máximo detalle)</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="cfg-block">
+        <h3 data-i18n="cfg_theme_title">Apariencia</h3>
+        <div class="radio-group" role="radiogroup" aria-label="Tema de color">
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="system">
+            <span id="theme-system-lbl">Sistema</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="light">
+            <span data-i18n="theme_light">Claro</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="dark">
+            <span data-i18n="theme_dark">Oscuro</span>
+          </label>
+        </div>
+      </section>
+    </div>
+    <div class="dialog-footer">
+      <form method="dialog">
+        <button value="close" class="btn primary" data-i18n="btn_done">Listo</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

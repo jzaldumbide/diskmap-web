@@ -1,0 +1,18 @@
+services:
+  diskmap-web:
+    image: ghcr.io/jzaldumbide/diskmap-web:latest
+    container_name: diskmap-web
+    restart: unless-stopped
+    ports:
+      - "8790:8790"
+    environment:
+      - TZ=America/Guayaquil
+      - DISKMAP_PORT=8790
+      - DISKMAP_DATA_DIR=/data
+    volumes:
+      - diskmap_data:/data
+      # En QNAP monta tu volumen principal en modo solo lectura (:ro)
+      - /share/CACHEDEV1_DATA:/storage:ro
+
+volumes:
+  diskmap_data:

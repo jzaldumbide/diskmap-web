@@ -1,0 +1,123 @@
+name: Build QNAP QPKG & Multi-Arch Docker
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test-and-qpkg:
+    name: Test & Build QNAP QPKG (x86_64 & arm_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Run unit tests
+        run: go test -v ./...
+
+      - name: Cross-compile static Linux binaries (x86_64 & arm64)
+        run: |
+          mkdir -p qpkg/x86_64 qpkg/arm_64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o qpkg/x86_64/diskmap-web .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o qpkg/arm_64/diskmap-web .
+          chmod +x qpkg/x86_64/diskmap-web qpkg/arm_64/diskmap-web qpkg/shared/DiskMapWeb.sh
+
+      - name: Install official QNAP QDK (qbuild)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bsdmainutils openssl rsync
+          git clone --depth=1 https://github.com/qnap-dev/QDK.git /tmp/QDK
+          make -C /tmp/QDK/src
+          sudo cp /tmp/QDK/src/bin/qpkg_encrypt /usr/local/bin/
+          sudo cp -rf /tmp/QDK/shared /usr/share/QDK
+          sudo mkdir -p /etc/config
+          printf 'QDK_VERSION=2.5.4\nQDK_PATH_P=/usr/share\nQDK_PATH="${QDK_PATH_P}/QDK"\n' | sudo tee /etc/config/qdk.conf
+
+      - name: Build QPKG packages for TS-453D (x86_64) and ARM64 (arm_64)
+        working-directory: qpkg
+        run: |
+          export PATH="$PATH:/usr/share/QDK/bin"
+          qbuild --build-arch x86_64
+          qbuild --build-arch arm_64
+          ls -lah build/
+
+      - name: Upload QPKG artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: diskmap-web-qpkg
+          path: qpkg/build/*.qpkg
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## DiskMap Web — QNAP QPKG & Docker Release
+
+            Visualizador web de disco por categorías estilo **GrandPerspective** (Treemap 3D acolchado).
+
+            ### Instalación nativa en QNAP TS-453D (`x86_64`)
+            1. Descarga **`DiskMapWeb_*_x86_64.qpkg`** abajo.
+            2. En QTS abre **App Center → Configuración (⚙) → General** y activa *"Permitir la instalación de aplicaciones sin una firma digital válida"*.
+            3. En **App Center**, haz clic en **Instalar manualmente** y selecciona el archivo `.qpkg`.
+            4. Abre **DiskMap Web** desde el escritorio de QTS o en `http://<IP-DE-TU-NAS>:8790`.
+
+            ### Docker (Container Station)
+            `ghcr.io/jzaldumbide/diskmap-web:latest` (multi-arch `amd64` + `arm64`).
+          files: qpkg/build/*.qpkg
+
+  docker:
+    name: Build & Push Multi-Arch Docker Image (GHCR)
+    needs: test-and-qpkg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

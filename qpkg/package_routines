@@ -1,0 +1,26 @@
+# Optional QPKG install/remove routines
+pkg_pre_install(){
+  :
+}
+
+pkg_install(){
+  mkdir -p "${SYS_QPKG_DIR}/data"
+  chmod +x "${SYS_QPKG_DIR}/DiskMapWeb.sh"
+  chmod +x "${SYS_QPKG_DIR}/diskmap-web" 2>/dev/null || true
+}
+
+pkg_post_install(){
+  :
+}
+
+pkg_pre_remove(){
+  "${SYS_QPKG_DIR}/DiskMapWeb.sh" stop 2>/dev/null || true
+}
+
+pkg_main_remove(){
+  :
+}
+
+pkg_post_remove(){
+  :
+}

@@ -1,0 +1,8 @@
+data/
+dist/
+qpkg/build/
+qpkg/x86_64/
+qpkg/arm_64/
+*.qpkg
+diskmap-web
+.DS_Store
